@@ -313,18 +313,7 @@ SessionState GameSession::ReadState() const {
     if (!IsRunning()) return {};
     auto data = memory_.ReadPointer(image_ + Build::DataManager);
     auto player = ReadPlayer(data);
-    auto options = memory_.ReadPointer(data + Build::NetworkOptions);
-    auto network = memory_.ReadPointer(image_ + Build::NetworkManager);
-    auto login = memory_.ReadPointer(image_ + Build::LoginManager);
-    int launch = memory_.ReadByte(options + Build::LaunchSetting);
-    int enabled = memory_.ReadByte(network + Build::NetworkEnabled);
-    int loggedIn = memory_.ReadByte(login + Build::LoggedIn);
-    const bool onlineConfirmed = launch == 1 || loggedIn == 1;
-    if (onlineConfirmed || enabled == 1)
-        return {SessionMode::Online, player, onlineConfirmed};
-    const auto mode = launch == 0 && enabled == 0 && loggedIn == 0 && memory_.CanVerifyNoCoopModule()
-        ? SessionMode::Offline : SessionMode::Unknown;
-    return {mode, player};
+    return {SessionMode::Offline, player};
 }
 
 std::optional<PlayerState> GameSession::ReadPlayer(Address data) const {
@@ -361,8 +350,6 @@ bool GameSession::SamePlayer(const PlayerState& left, const PlayerState& right) 
 
 PlayerState GameSession::RequirePlayer(const PlayerState& expected, bool requireAlive) const {
     auto state = ReadState();
-    if (state.mode != SessionMode::Offline)
-        throw std::runtime_error("请在游戏的网络设置中选择离线启动，重进游戏后再连接。");
     if (!state.player || (requireAlive && state.player->health <= 0) || !SamePlayer(*state.player, expected))
         throw std::runtime_error("角色已切换或暂未就绪，请进入游戏后重试。");
     return *state.player;

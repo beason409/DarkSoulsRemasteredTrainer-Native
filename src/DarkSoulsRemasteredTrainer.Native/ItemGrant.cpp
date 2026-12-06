@@ -87,12 +87,7 @@ std::vector<std::uint8_t> BuildGrant(Address image, const PlayerState& player, c
         op({0x48, 0x85, 0xC0});
         reject(0x84);
     };
-    const auto requireZeroByte = [&](int offset) {
-        op({0x80, 0xB8}); // cmp byte [rax+offset], 0
-        immediate(offset);
-        op({0});
-        reject(0x85);
-    };
+    
 
     op({0x49, 0xBB}); // mov r11, image base
     immediate(image);
@@ -115,11 +110,7 @@ std::vector<std::uint8_t> BuildGrant(Address image, const PlayerState& player, c
     reject(0x85);
     op({0x48, 0x8B, 0x40, 0x58, 0x48, 0x85, 0xC0});
     reject(0x84);
-    requireZeroByte(Build::LaunchSetting);
-    loadGlobal(Build::NetworkManager);
-    requireZeroByte(Build::NetworkEnabled);
-    loadGlobal(Build::LoginManager);
-    requireZeroByte(Build::LoggedIn);
+    
 
     // Windows x64 shadow space and the pickup routine's four stack flags.
     op({0x48, 0x83, 0xEC, 0x48, 0xC6, 0x44, 0x24, 0x20, 1, 0xC6, 0x44, 0x24, 0x28, 1,
