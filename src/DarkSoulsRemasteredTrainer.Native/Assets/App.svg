@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <title>Dark Souls Remastered Trainer emblem</title>
+  <desc>Black-background edition with a blue-steel emblem and copper trails.</desc>
+  <defs>
+    <radialGradient id="case" gradientUnits="userSpaceOnUse" cx="152" cy="87" r="438">
+      <stop offset="0" stop-color="#263243"/>
+      <stop offset="0.46" stop-color="#161E2B"/>
+      <stop offset="0.82" stop-color="#0A0E16"/>
+      <stop offset="1" stop-color="#06080D"/>
+    </radialGradient>
+    <linearGradient id="rim" gradientUnits="userSpaceOnUse" x1="44" y1="30" x2="460" y2="466">
+      <stop offset="0" stop-color="#546273"/>
+      <stop offset="0.48" stop-color="#283545"/>
+      <stop offset="0.78" stop-color="#101722"/>
+      <stop offset="1" stop-color="#263343"/>
+    </linearGradient>
+    <linearGradient id="steel" gradientUnits="userSpaceOnUse" x1="163" y1="119" x2="361" y2="396">
+      <stop offset="0" stop-color="#B5ECF7"/>
+      <stop offset="0.31" stop-color="#6BCADD"/>
+      <stop offset="0.62" stop-color="#438FAE"/>
+      <stop offset="1" stop-color="#356183"/>
+    </linearGradient>
+    <linearGradient id="copper" gradientUnits="userSpaceOnUse" x1="98" y1="217" x2="194" y2="341">
+      <stop offset="0" stop-color="#F3CB90"/>
+      <stop offset="0.54" stop-color="#DF995F"/>
+      <stop offset="1" stop-color="#B26846"/>
+    </linearGradient>
+    <linearGradient id="edge-light" gradientUnits="userSpaceOnUse" x1="268" y1="124" x2="338" y2="181">
+      <stop offset="0" stop-color="#F6FCFE"/>
+      <stop offset="0.58" stop-color="#D0EEF6"/>
+      <stop offset="1" stop-color="#92BED5"/>
+    </linearGradient>
+  </defs>
+  <rect x="12" y="12" width="488" height="488" rx="112" fill="url(#case)"/>
+  <rect x="14" y="14" width="484" height="484" rx="110" stroke="url(#rim)" stroke-width="4"/>
+  <path d="M125 126H263C331 126 367 150 367 197 367 222 355 242 334 254 362 268 378 292 378 321 378 365 343 390 269 390H125L174 341H268C302 341 318 333 318 314 318 295 302 287 268 287H227L278 238C301 236 310 226 310 210 310 188 294 178 263 178H177Z" fill="url(#steel)"/>
+  <path d="M96 218H244L200 262H96ZM96 284H178L134 328H96Z" fill="url(#copper)"/>
+  <path d="M258 126H295L346 177H309Z" fill="url(#edge-light)"/>
+</svg>

@@ -1,0 +1,14 @@
+**/bin/
+**/obj/
+.vs/
+artifacts/
+AGENTS.md
+
+*.user
+*.suo
+*.log
+*.dmp
+*.sl2
+.env
+.env.*
+!.env.example

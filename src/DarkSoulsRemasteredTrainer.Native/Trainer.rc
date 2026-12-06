@@ -1,0 +1,28 @@
+#include <windows.h>
+
+101 ICON "Assets/App.ico"
+1 RT_MANIFEST "Trainer.manifest"
+
+1 VERSIONINFO
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404B0"
+        BEGIN
+            VALUE "FileDescription", "黑暗之魂：重制版修改器"
+            VALUE "FileVersion", "1.0.0"
+            VALUE "OriginalFilename", "DarkSoulsRemasteredTrainer.exe"
+            VALUE "ProductName", "黑暗之魂：重制版修改器"
+            VALUE "ProductVersion", "1.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0804, 1200
+    END
+END
