@@ -2,6 +2,11 @@
 
 Steam《黑暗之魂：重制版》的离线单人修改器。适用于 Windows 10/11 x64，单个 EXE，双击即用。支持简体中文和英文，当前适配 Steam Build `10943698`。
 
+> [!WARNING]
+> 请不要在联机模式下使用本修改器。
+>
+> Do not use this trainer in online mode.
+
 [下载正式版 / Download](https://github.com/beason409/DarkSoulsRemasteredTrainer-Native/releases/latest)
 
 ## 界面预览 / Screenshots
