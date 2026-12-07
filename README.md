@@ -59,10 +59,15 @@ Steam《黑暗之魂：重制版》的离线单人修改器。适用于 Windows 
 | 资源与速度 | 编辑魂、负重清零、无限装备耐久度、游戏速度（0.1–10 倍）、角色动作速度（0.5–20 倍） |
 | 属性编辑 | 修改等级和体力、记忆力、持久力、力气、敏捷、耐力、智力、信仰 |
 | 添加物品 | 按中英文名称或编号搜索，按类别筛选，选择数量后添加到背包 |
+| 成就收集 | 读取当前角色随身背包，显示稀有武器和全部法术的已收集数量及缺项。可以按魔法、咒术、奇迹筛选。 |
+
+成就收集页按本篇成就清单核对 47 件稀有武器、24 种魔法、19 种咒术和 23 种奇迹，武器强化和不同素材合成的同一武器会合并计数。[收集清单](https://www.goldphantom.com/tools/ds1/achievement-tracker/)
 
 ## English
 
 Offline single-player trainer for Steam Dark Souls Remastered (Build `10943698`) on Windows x64. Start the game in offline mode, load your character, and open `DarkSoulsRemasteredTrainer.exe`. The trainer connects automatically. Use the language button in the top right to switch to English.
+
+The Collections tab checks the current character's carried inventory against the base-game achievement lists. Choose Rare Weapons, All Spells, Sorceries, Pyromancies, or Miracles to see the progress and missing items.
 
 ## 构建 / Build
 

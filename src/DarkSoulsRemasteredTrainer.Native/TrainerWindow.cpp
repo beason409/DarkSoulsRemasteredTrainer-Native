@@ -1,4 +1,5 @@
 #include "TrainerCore.hpp"
+#include "CollectionProgress.hpp"
 #include "HotkeyBindings.hpp"
 #include "UiErrors.hpp"
 #include "UiLanguage.hpp"
@@ -18,6 +19,7 @@
 #include <future>
 #include <memory>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 
@@ -51,19 +53,24 @@ constexpr int TabButton = 200, FeatureButton = 300, ConnectButton = 400;
 constexpr int SearchEdit = 401, CategoryButton = 402, GrantButton = 403;
 constexpr int HotkeysButton = 404, LanguageButton = 405, HotkeyBase = 2000;
 constexpr int GitHubStarButton = 406;
-constexpr int SearchFilterCommand = 500;
+constexpr int CollectionGroupButton = 407, CollectionMissingButton = 408;
+constexpr int CollectionListControl = 409, CollectionSummaryControl = 410;
 constexpr int InlineHotkeyButton = 700, ProbeHotkey = 1999;
 constexpr COLORREF Background = RGB(22, 23, 27), Surface = RGB(34, 36, 42);
 constexpr COLORREF Border = RGB(72, 74, 82), Text = RGB(244, 239, 229);
 constexpr COLORREF Muted = RGB(183, 180, 175), Disabled = RGB(128, 129, 136);
 constexpr COLORREF Gold = RGB(224, 186, 119), Green = RGB(166, 211, 170), Red = RGB(242, 165, 149);
 constexpr Bilingual PageNames[] = {{L"战斗与探索", L"Combat & World"}, {L"资源与速度", L"Resources & Speed"},
-    {L"属性编辑", L"Attributes"}, {L"添加物品", L"Add Items"}};
+    {L"属性编辑", L"Attributes"}, {L"添加物品", L"Add Items"}, {L"成就收集", L"Collections"}};
 constexpr Bilingual CategoryNames[] = {{L"全部类别", L"All Categories"}, {L"武器", L"Weapons"}, {L"护甲", L"Armor"},
     {L"戒指", L"Rings"}, {L"道具", L"Consumables"}, {L"法术", L"Spells"}, {L"关键物品", L"Key Items"}};
 constexpr Bilingual CardNames[] = {{L"生命", L"Health"}, {L"精力", L"Stamina"}, {L"持有魂", L"Souls"}};
 constexpr Bilingual ColumnNames[] = {{L"物品", L"Item"}, {L"类别", L"Category"}, {L"编号", L"ID"}};
-constexpr int ItemPage = 3;
+constexpr Bilingual CollectionNames[] = {{L"稀有武器", L"Rare Weapons"}, {L"全部法术", L"All Spells"},
+    {L"魔法", L"Sorceries"}, {L"咒术", L"Pyromancies"}, {L"奇迹", L"Miracles"}};
+constexpr Bilingual CollectionColumns[] = {{L"物品", L"Item"}, {L"类别", L"Category"}, {L"背包状态", L"In Inventory"}};
+static_assert(std::size(CollectionNames) == static_cast<std::size_t>(dsr::CollectionGroup::Count));
+constexpr int ItemPage = 3, CollectionPage = 4, PageCount = static_cast<int>(std::size(PageNames));
 constexpr int MinimumClientWidth = 550, MinimumClientHeight = 455;
 
 WORD DialogLanguage(UiLanguage language)
@@ -314,6 +321,7 @@ struct CatalogResult {
 };
 
 enum class CatalogStatus { Loading, Missing, Failed, Ready };
+enum class CollectionStatus { WaitingForGame, WaitingForPlayer, LoadingCatalog, CatalogUnavailable, InventoryUnavailable, Ready };
 
 struct SearchResult {
     std::uint64_t revision;
@@ -367,14 +375,21 @@ private:
     HBRUSH backgroundBrush_{}, surfaceBrush_{};
     HICON emblem_{};
     std::array<HFONT, 4> fonts_{};
-    std::array<HWND, 4> tabs_{}, pages_{};
-    std::array<int, 4> rowCounts_{}, scroll_{}, previousRowHeight_{};
+    std::array<HWND, PageCount> tabs_{}, pages_{};
+    std::array<int, ItemPage> rowCounts_{}, scroll_{}, previousRowHeight_{};
     std::array<RECT, 4> cards_{};
     HWND title_{}, subtitle_{}, status_{}, details_{}, connect_{}, hotkeysButton_{}, languageButton_{}, feedback_{};
     HWND githubStar_{};
     HWND tooltip_{}, dropTooltipTarget_{};
     std::array<HWND, 3> cardTitles_{}, cardValues_{};
     HWND search_{}, categoryButton_{}, list_{}, itemHint_{}, quantityLabel_{}, grant_{};
+    HWND collectionGroupButton_{}, collectionMissingButton_{}, collectionSummary_{}, collectionScope_{}, collectionList_{};
+    CollectionStatus collectionStatus_ = CollectionStatus::WaitingForGame;
+    dsr::CollectionGroup collectionGroup_ = dsr::CollectionGroup::RareWeapons;
+    bool collectionMissingOnly_ = true;
+    std::vector<dsr::CollectionItemStatus> collectionEntries_;
+    std::tuple<DWORD, dsr::Address, dsr::Address> collectionOwner_{};
+    std::chrono::steady_clock::time_point collectionReadDue_{};
     NumericInput quantity_{};
     int page_ = 0;
     int category_ = 0;
@@ -408,6 +423,7 @@ private:
 
     int Scale(int size) const { return MulDiv(size, static_cast<int>(dpi_), 96); }
     bool English() const { return language_ == UiLanguage::English; }
+    bool CatalogPageOpen() const { return page_ == ItemPage || page_ == CollectionPage; }
     const wchar_t* T(const wchar_t* chinese, const wchar_t* english) const { return dsr::Tr(language_, chinese, english); }
     const std::wstring& ItemName(const dsr::GameItem& item) const {
         return English() && !item.englishName.empty() ? item.englishName : item.name;
@@ -419,6 +435,7 @@ private:
         DWORD extended = 0) const;
     HWND Label(HWND parent, const wchar_t* text) const;
     HWND Button(HWND parent, const wchar_t* text, int id) const;
+    HWND ReportList(HWND parent, int columns, DWORD styles, int id = 0) const;
     HWND Editor(HWND parent, DWORD style, int id = 0);
     NumericInput NumberInput(HWND parent, int minimum, int maximum, bool speed);
     void Init();
@@ -431,9 +448,15 @@ private:
     void Layout();
     void LayoutRows(int page);
     void LayoutItems();
+    void LayoutCollection();
     void LayoutNumber(ControlLayout& layout, const NumericInput& input, int x, int y, int w, int h) const;
     void SelectPage(int page);
     void SelectCategory();
+    std::optional<int> ChooseMenu(HWND button, std::span<const std::wstring> choices, int current);
+    void SelectCollectionGroup();
+    int CollectionOwned(dsr::CollectionGroup group) const;
+    void RefreshCollection(bool immediate = false);
+    void RenderCollection();
     void Scroll(HWND panel, int command, int delta = 0);
     void Reveal(const FeatureRow& row);
     void Paint() const;
@@ -502,6 +525,23 @@ HWND TrainerWindow::Button(HWND parent, const wchar_t* text, int id) const
     return Control(parent, L"BUTTON", text, WS_TABSTOP | BS_OWNERDRAW | BS_NOTIFY, id);
 }
 
+HWND TrainerWindow::ReportList(HWND parent, int columns, DWORD styles, int id) const
+{
+    HWND list = Control(parent, WC_LISTVIEWW, L"", WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL
+        | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | styles, id);
+    ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+    ListView_SetBkColor(list, Background);
+    ListView_SetTextBkColor(list, Background);
+    ListView_SetTextColor(list, Text);
+    for (int index = 0; index < columns; ++index) {
+        LVCOLUMNW column{};
+        column.mask = LVCF_WIDTH;
+        column.cx = 100;
+        SendMessageW(list, LVM_INSERTCOLUMNW, index, reinterpret_cast<LPARAM>(&column));
+    }
+    return list;
+}
+
 HWND TrainerWindow::Editor(HWND parent, DWORD style, int id)
 {
     const auto editor = Control(parent, L"EDIT", L"", WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL | style, id);
@@ -549,7 +589,7 @@ void TrainerWindow::Init()
         tabs_[i] = Button(hwnd_, L"", TabButton + i);
     for (int i = 0; i < static_cast<int>(pages_.size()); ++i)
         pages_[i] = Control(hwnd_, PanelClass, L"", WS_CLIPCHILDREN | WS_CLIPSIBLINGS
-            | (i != ItemPage ? WS_VSCROLL : 0), 0, WS_EX_CONTROLPARENT);
+            | (i < ItemPage ? WS_VSCROLL : 0), 0, WS_EX_CONTROLPARENT);
 
     tooltip_ = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_NOPREFIX,
         CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, hwnd_, nullptr, module_, nullptr);
@@ -583,23 +623,19 @@ void TrainerWindow::Init()
     search_ = Editor(items, 0, SearchEdit);
     SendMessageW(search_, EM_SETLIMITTEXT, 100, 0);
     categoryButton_ = Button(items, L"", CategoryButton);
-    list_ = Control(items, WC_LISTVIEWW, L"", WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL
-        | LVS_SHOWSELALWAYS | LVS_OWNERDATA | LVS_NOSORTHEADER);
-    ListView_SetExtendedListViewStyle(list_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
-    ListView_SetBkColor(list_, Background);
-    ListView_SetTextBkColor(list_, Background);
-    ListView_SetTextColor(list_, Text);
-    for (int index = 0; index < static_cast<int>(std::size(ColumnNames)); ++index) {
-        LVCOLUMNW column{};
-        column.mask = LVCF_WIDTH;
-        column.cx = 100;
-        SendMessageW(list_, LVM_INSERTCOLUMNW, index, reinterpret_cast<LPARAM>(&column));
-    }
+    list_ = ReportList(items, static_cast<int>(std::size(ColumnNames)), LVS_OWNERDATA);
     itemHint_ = Label(items, L"");
     quantityLabel_ = Label(items, L"");
     quantity_ = NumberInput(items, 1, 1, false);
     hotkeyButtons_[dsr::AddItemHotkey] = Button(items, L"", InlineHotkeyButton + dsr::AddItemHotkey);
     grant_ = Button(items, L"", GrantButton);
+
+    HWND collection = pages_[CollectionPage];
+    collectionGroupButton_ = Button(collection, L"", CollectionGroupButton);
+    collectionMissingButton_ = Button(collection, L"", CollectionMissingButton);
+    collectionSummary_ = Control(collection, L"STATIC", L"", SS_NOPREFIX | SS_LEFT, CollectionSummaryControl);
+    collectionScope_ = Label(collection, L"");
+    collectionList_ = ReportList(collection, static_cast<int>(std::size(CollectionColumns)), 0, CollectionListControl);
     githubStar_ = Button(hwnd_, L"", GitHubStarButton);
 
     SetFonts();
@@ -638,14 +674,20 @@ void TrainerWindow::ApplyLanguage()
     SendMessageW(search_, EM_SETCUEBANNER, FALSE,
         reinterpret_cast<LPARAM>(T(L"搜索物品名或编号", L"Search by item name or ID")));
     SetText(categoryButton_, std::wstring(CategoryNames[category_].In(language_)) + L" ▾");
-    for (int index = 0; index < static_cast<int>(std::size(ColumnNames)); ++index) {
-        LVCOLUMNW column{};
-        column.mask = LVCF_TEXT;
-        column.pszText = const_cast<wchar_t*>(ColumnNames[index].In(language_));
-        SendMessageW(list_, LVM_SETCOLUMNW, index, reinterpret_cast<LPARAM>(&column));
-    }
+    const auto setColumns = [this](HWND list, std::span<const Bilingual> names) {
+        for (std::size_t index = 0; index < names.size(); ++index) {
+            LVCOLUMNW column{};
+            column.mask = LVCF_TEXT;
+            column.pszText = const_cast<wchar_t*>(names[index].In(language_));
+            SendMessageW(list, LVM_SETCOLUMNW, index, reinterpret_cast<LPARAM>(&column));
+        }
+    };
+    setColumns(list_, ColumnNames);
+    setColumns(collectionList_, CollectionColumns);
+    SetText(collectionScope_, T(L"当前角色随身背包 · 本篇成就清单", L"Carried inventory · Base-game achievement requirements"));
     SetText(quantityLabel_, T(L"数量", L"Quantity"));
     SetText(grant_, T(L"添加到背包", L"Add to Inventory"));
+    RenderCollection();
     UpdateItemHint();
     UpdateHotkeyButtons();
     UpdateControls();
@@ -680,7 +722,7 @@ void TrainerWindow::SetFonts()
     SendMessageW(title_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_[1]), FALSE);
     for (HWND value : cardValues_)
         SendMessageW(value, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_[2]), FALSE);
-    for (HWND child : {subtitle_, details_, feedback_, itemHint_, quantityLabel_})
+    for (HWND child : {subtitle_, details_, feedback_, itemHint_, quantityLabel_, collectionScope_})
         SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_[3]), FALSE);
     if (tooltip_) SendMessageW(tooltip_, TTM_SETMAXTIPWIDTH, 0, Scale(340));
     for (HFONT font : prior)
@@ -743,14 +785,14 @@ void TrainerWindow::Layout()
         layout.Move(cardValues_[i], x + Scale(13), valueTop, textWidth, cardBottom - valueTop - Scale(2));
     }
 
-    const int tabGap = Scale(4), tabWidth = (width - 3 * tabGap) / 4;
+    const int tabGap = Scale(4), tabWidth = (width - (PageCount - 1) * tabGap) / PageCount;
     const int tabTop = (showCards ? cardBottom : statusBottom) + Scale(compact ? 8 : 11);
     const int tabHeight = Scale(30);
     const int pageTop = tabTop + tabHeight + Scale(3);
     const int footer = std::max(pageTop, static_cast<int>(area.bottom) - Scale(40));
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < PageCount; ++i) {
         const int x = left + i * (tabWidth + tabGap);
-        layout.Move(tabs_[i], x, tabTop, i == 3 ? right - x : tabWidth, tabHeight);
+        layout.Move(tabs_[i], x, tabTop, i == PageCount - 1 ? right - x : tabWidth, tabHeight);
         layout.Move(pages_[i], left, pageTop, width, footer - pageTop - Scale(5));
     }
     const int starWidth = std::min(Scale(132), width / 3);
@@ -761,6 +803,7 @@ void TrainerWindow::Layout()
     for (int page = 0; page < ItemPage; ++page)
         LayoutRows(page);
     LayoutItems();
+    LayoutCollection();
     RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
 }
 
@@ -870,28 +913,60 @@ void TrainerWindow::LayoutItems()
             ListView_SetColumnWidth(list_, index, columns[index]);
 }
 
+void TrainerWindow::LayoutCollection()
+{
+    RECT area{};
+    GetClientRect(pages_[CollectionPage], &area);
+    const int padding = Scale(11), gap = Scale(8), buttonHeight = Scale(28);
+    const int width = std::max(0, static_cast<int>(area.right) - 2 * padding);
+    const int right = padding + width;
+    const int groupWidth = std::min(Scale(146), width / 3);
+    const int filterWidth = std::min(Scale(108), width / 4);
+    const int listTop = padding + buttonHeight + gap;
+    const int scopeTop = std::max(listTop, static_cast<int>(area.bottom) - Scale(25));
+
+    ControlLayout layout;
+    layout.Move(collectionGroupButton_, padding, padding, groupWidth, buttonHeight);
+    layout.Move(collectionMissingButton_, right - filterWidth, padding, filterWidth, buttonHeight);
+    layout.Move(collectionSummary_, padding + groupWidth + gap, padding + Scale(5),
+        width - groupWidth - filterWidth - 2 * gap, buttonHeight);
+    layout.Move(collectionList_, padding, listTop, width, std::max(0, scopeTop - listTop - Scale(4)));
+    layout.Move(collectionScope_, padding, scopeTop, width, Scale(19));
+    layout.Apply();
+
+    RECT client{};
+    GetClientRect(collectionList_, &client);
+    const int gutter = GetSystemMetricsForDpi(SM_CXVSCROLL, dpi_);
+    const int border = GetSystemMetricsForDpi(SM_CXBORDER, dpi_);
+    const int columnSpace = std::max(0, std::min(static_cast<int>(client.right), width - gutter - 2 * border));
+    const int category = std::min(Scale(116), columnSpace / 4);
+    const int status = std::min(Scale(111), columnSpace / 4);
+    const std::array columns{columnSpace - category - status, category, status};
+    for (int index = 0; index < static_cast<int>(columns.size()); ++index)
+        if (ListView_GetColumnWidth(collectionList_, index) != columns[index])
+            ListView_SetColumnWidth(collectionList_, index, columns[index]);
+}
+
 void TrainerWindow::SelectPage(int page)
 {
     page_ = page;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < PageCount; ++i) {
         ShowWindow(pages_[i], i == page ? SW_SHOWNA : SW_HIDE);
         InvalidateRect(tabs_[i], nullptr, TRUE);
     }
-    if (page == ItemPage)
-        LoadCatalog();
+    if (CatalogPageOpen()) LoadCatalog();
+    RefreshCollection(true);
 }
 
-void TrainerWindow::SelectCategory()
+std::optional<int> TrainerWindow::ChooseMenu(HWND button, std::span<const std::wstring> choices, int current)
 {
-    if (commandActive_) return;
-    HMENU menu = CreatePopupMenu();
-    if (!menu)
-        return;
-    for (int i = 0; i < static_cast<int>(std::size(CategoryNames)); ++i)
-        AppendMenuW(menu, MF_STRING | (i == category_ ? MF_CHECKED : 0),
-            static_cast<UINT_PTR>(SearchFilterCommand + i), CategoryNames[i].In(language_));
+    if (commandActive_) return std::nullopt;
     RECT anchor{};
-    GetWindowRect(categoryButton_, &anchor);
+    if (!GetWindowRect(button, &anchor)) return std::nullopt;
+    HMENU menu = CreatePopupMenu();
+    if (!menu) return std::nullopt;
+    for (int i = 0; i < static_cast<int>(choices.size()); ++i)
+        AppendMenuW(menu, MF_STRING | (i == current ? MF_CHECKED : 0), static_cast<UINT_PTR>(i + 1), choices[i].c_str());
     int choice = 0;
     {
         const ScopedOperation selecting(commandActive_);
@@ -900,8 +975,17 @@ void TrainerWindow::SelectCategory()
             anchor.left, anchor.bottom, 0, hwnd_, nullptr);
     }
     DestroyMenu(menu);
-    if (choice) {
-        category_ = choice - SearchFilterCommand;
+    if (choice <= 0 || choice > static_cast<int>(choices.size())) return std::nullopt;
+    return choice - 1;
+}
+
+void TrainerWindow::SelectCategory()
+{
+    std::array<std::wstring, std::size(CategoryNames)> choices;
+    for (std::size_t i = 0; i < choices.size(); ++i)
+        choices[i] = CategoryNames[i].In(language_);
+    if (const auto choice = ChooseMenu(categoryButton_, choices, category_)) {
+        category_ = *choice;
         SetText(categoryButton_, std::wstring(CategoryNames[category_].In(language_)) + L" ▾");
         QueueSearch(true);
     }
@@ -910,7 +994,7 @@ void TrainerWindow::SelectCategory()
 void TrainerWindow::Scroll(HWND panel, int command, int delta)
 {
     auto found = std::find(pages_.begin(), pages_.end(), panel);
-    if (found == pages_.end() || panel == pages_[ItemPage])
+    if (found == pages_.end() || found - pages_.begin() >= ItemPage)
         return;
     int page = static_cast<int>(found - pages_.begin());
     const int rowHeight = MeasureFeatureLayout(page).rowHeight;
@@ -970,8 +1054,8 @@ LRESULT TrainerWindow::DrawButton(const DRAWITEMSTRUCT& draw) const
         return FALSE;
     int id = static_cast<int>(draw.CtlID);
     bool enabled = (draw.itemState & ODS_DISABLED) == 0;
-    bool isTab = id >= TabButton && id < TabButton + 4;
-    bool selected = isTab && id - TabButton == page_;
+    bool isTab = id >= TabButton && id < TabButton + PageCount;
+    bool selected = (isTab && id - TabButton == page_) || (id == CollectionMissingButton && collectionMissingOnly_);
     bool active = id >= FeatureButton && id < FeatureButton + static_cast<int>(rows_.size())
         && rows_[id - FeatureButton].active;
     int hotkey = id - InlineHotkeyButton;
@@ -1041,7 +1125,7 @@ void TrainerWindow::ToggleConnection()
             if (session_) session_->DisableFeatures();
             Disconnect();
             ShowFeedback(T(L"已暂停自动连接。", L"Auto-connect paused."), Muted);
-            if (page_ == ItemPage) LoadCatalog();
+            if (CatalogPageOpen()) LoadCatalog();
         } else {
             autoConnect_ = true;
             ShowFeedback(OfflineNote.In(language_), Muted, true);
@@ -1080,7 +1164,7 @@ void TrainerWindow::Refresh()
                 session_ = dsr::GameSession::Connect(true);
             if (session_) {
                 ShowFeedback(OfflineNote.In(language_), Muted, true);
-                if (page_ == ItemPage) LoadCatalog();
+                if (CatalogPageOpen()) LoadCatalog();
             }
         } catch (const std::exception& e) {
             ShowFeedback(dsr::UiError(e.what(), language_), Red);
@@ -1179,6 +1263,7 @@ void TrainerWindow::UpdateControls()
         else KillTimer(hwnd_, SessionTimer);
     }
     UpdateItemActions();
+    RefreshCollection();
 }
 
 bool TrainerWindow::UseFeature(FeatureRow& row, bool confirmedByEnter)
@@ -1600,7 +1685,7 @@ void TrainerWindow::FinishCatalog()
         throw;
     }
     if (!EqualPath(result.attachedExe, AttachedExe())) {
-        if (page_ == ItemPage) LoadCatalog();
+        if (CatalogPageOpen()) LoadCatalog();
         return;
     }
     if (!result.error.empty()) {
@@ -1619,6 +1704,119 @@ void TrainerWindow::FinishCatalog()
     catalogPath_ = std::move(result.path);
     catalogStatus_ = CatalogStatus::Ready;
     QueueSearch(true);
+}
+
+void TrainerWindow::SelectCollectionGroup()
+{
+    std::array<std::wstring, std::size(CollectionNames)> choices;
+    for (std::size_t i = 0; i < choices.size(); ++i) {
+        const auto group = static_cast<dsr::CollectionGroup>(i);
+        const auto owned = collectionStatus_ == CollectionStatus::Ready ? Number(CollectionOwned(group)) : L"—";
+        choices[i] = std::wstring(CollectionNames[i].In(language_)) + L"   " + owned + L" / "
+            + Number(static_cast<int>(dsr::CollectionTargetCount(group)));
+    }
+    const auto choice = ChooseMenu(collectionGroupButton_, choices, static_cast<int>(collectionGroup_));
+    if (!choice) return;
+    collectionGroup_ = static_cast<dsr::CollectionGroup>(*choice);
+    RenderCollection();
+}
+
+int TrainerWindow::CollectionOwned(dsr::CollectionGroup group) const
+{
+    return static_cast<int>(std::ranges::count_if(collectionEntries_, [group](const dsr::CollectionItemStatus& entry) {
+        return entry.owned && dsr::InCollection(entry.group, group);
+    }));
+}
+
+void TrainerWindow::RefreshCollection(bool immediate)
+{
+    if (page_ != CollectionPage) return;
+    const auto* player = state_ && state_->player ? &*state_->player : nullptr;
+    CollectionStatus status;
+    std::vector<dsr::CollectionItemStatus> entries;
+    if (!session_) {
+        status = CollectionStatus::WaitingForGame;
+    } else if (!player) {
+        status = CollectionStatus::WaitingForPlayer;
+    } else if (!catalog_ || !EqualPath(catalogPath_, session_->ExecutablePath())) {
+        status = catalogStatus_ == CatalogStatus::Loading ? CollectionStatus::LoadingCatalog : CollectionStatus::CatalogUnavailable;
+    } else {
+        const auto owner = std::tuple{session_->ProcessId(), player->player, player->playerData};
+        const auto now = std::chrono::steady_clock::now();
+        if (!immediate && owner == collectionOwner_ && now < collectionReadDue_) return;
+        collectionOwner_ = owner;
+        collectionReadDue_ = now + std::chrono::seconds(1);
+
+        status = CollectionStatus::InventoryUnavailable;
+        if (const auto inventory = session_->ReadInventory(*player)) {
+            status = CollectionStatus::CatalogUnavailable;
+            if (auto progress = dsr::CalculateCollectionProgress(*catalog_, *inventory)) {
+                entries = std::move(*progress);
+                status = CollectionStatus::Ready;
+            }
+        }
+    }
+    if (status != CollectionStatus::Ready && status != CollectionStatus::InventoryUnavailable)
+        collectionOwner_ = {};
+    if (status == collectionStatus_ && entries == collectionEntries_) return;
+    collectionStatus_ = status;
+    collectionEntries_ = std::move(entries);
+    RenderCollection();
+}
+
+void TrainerWindow::RenderCollection()
+{
+    SetText(collectionGroupButton_, std::wstring(CollectionNames[static_cast<int>(collectionGroup_)].In(language_)) + L" ▾");
+    SetText(collectionMissingButton_, collectionMissingOnly_ ? T(L"仅缺少", L"Missing only") : T(L"全部条目", L"All items"));
+    InvalidateRect(collectionMissingButton_, nullptr, TRUE);
+
+    std::wstring summary;
+    switch (collectionStatus_) {
+    case CollectionStatus::WaitingForGame:
+        summary = T(L"等待连接游戏", L"Waiting for the game");
+        break;
+    case CollectionStatus::WaitingForPlayer:
+        summary = T(L"载入角色后核对背包", L"Load a character to check the inventory");
+        break;
+    case CollectionStatus::LoadingCatalog:
+        summary = T(L"正在读取物品目录…", L"Loading the item catalog…");
+        break;
+    case CollectionStatus::CatalogUnavailable:
+        summary = T(L"暂时无法核对成就物品目录", L"Could not verify the achievement catalog");
+        break;
+    case CollectionStatus::InventoryUnavailable:
+        summary = T(L"背包暂不可核对，等待刷新", L"Inventory unavailable. Waiting to retry.");
+        break;
+    case CollectionStatus::Ready: {
+        const int owned = CollectionOwned(collectionGroup_);
+        const int total = static_cast<int>(dsr::CollectionTargetCount(collectionGroup_));
+        summary = T(L"已收集 ", L"Owned ") + Number(owned) + L" / " + Number(total)
+            + (owned == total ? T(L" · 已集齐", L" · Complete") : T(L" · 缺少 ", L" · Missing ") + Number(total - owned));
+        break;
+    }
+    }
+    SetText(collectionSummary_, summary);
+
+    SendMessageW(collectionList_, WM_SETREDRAW, FALSE, 0);
+    ListView_DeleteAllItems(collectionList_);
+    int row = 0;
+    for (const auto& entry : collectionEntries_) {
+        if (!dsr::InCollection(entry.group, collectionGroup_) || (collectionMissingOnly_ && entry.owned)) continue;
+        const auto& name = English() && !entry.englishName.empty() ? entry.englishName : entry.name;
+        LVITEMW item{};
+        item.mask = LVIF_TEXT;
+        item.iItem = row;
+        item.pszText = const_cast<wchar_t*>(name.c_str());
+        const int index = ListView_InsertItem(collectionList_, &item);
+        if (index < 0) break;
+        const auto* category = CollectionNames[static_cast<int>(entry.group)].In(language_);
+        const auto* owned = entry.owned ? T(L"已持有", L"Owned") : T(L"缺少", L"Missing");
+        ListView_SetItemText(collectionList_, index, 1, const_cast<wchar_t*>(category));
+        ListView_SetItemText(collectionList_, index, 2, const_cast<wchar_t*>(owned));
+        ++row;
+    }
+    SendMessageW(collectionList_, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(collectionList_, nullptr, TRUE);
 }
 
 void TrainerWindow::QueueSearch(bool immediate)
@@ -1898,7 +2096,7 @@ LRESULT TrainerWindow::HandleMessage(UINT message, WPARAM wp, LPARAM lp)
         if (IsEditor(GetFocus())) SetFocus(hwnd_);
         break;
     case WM_MOUSEWHEEL:
-        if (page_ != ItemPage) Scroll(pages_[page_], -1, GET_WHEEL_DELTA_WPARAM(wp));
+        if (page_ < ItemPage) Scroll(pages_[page_], -1, GET_WHEEL_DELTA_WPARAM(wp));
         return 0;
     case WM_CONTEXTMENU: {
         int action = GetDlgCtrlID(reinterpret_cast<HWND>(wp)) - InlineHotkeyButton;
@@ -1935,12 +2133,17 @@ LRESULT TrainerWindow::HandleMessage(UINT message, WPARAM wp, LPARAM lp)
                 if (reinterpret_cast<INT_PTR>(opened) <= 32)
                     ShowFeedback(T(L"无法打开 GitHub 仓库链接。", L"Could not open the GitHub repository."), Red);
             }
-            else if (id >= TabButton && id < TabButton + 4) SelectPage(id - TabButton);
+            else if (id >= TabButton && id < TabButton + PageCount) SelectPage(id - TabButton);
             else if (id >= FeatureButton && id < FeatureButton + static_cast<int>(rows_.size()))
                 UseFeature(rows_[id - FeatureButton]);
             else if (action >= 0 && action < dsr::HotkeyActionCount) BeginHotkeyCapture(action);
             else if (id == CategoryButton) SelectCategory();
             else if (id == GrantButton) GrantItem();
+            else if (id == CollectionGroupButton) SelectCollectionGroup();
+            else if (id == CollectionMissingButton) {
+                collectionMissingOnly_ = !collectionMissingOnly_;
+                RenderCollection();
+            }
         } else if (lp && event == BN_KILLFOCUS && action >= 0 && action == capturingHotkey_) {
             EndHotkeyCapture();
         } else if (lp && event == EN_KILLFOCUS && IsEditor(reinterpret_cast<HWND>(lp))) {
@@ -1995,7 +2198,10 @@ LRESULT TrainerWindow::HandleMessage(UINT message, WPARAM wp, LPARAM lp)
             Refresh();
             SyncHotkeys();
         }
-        else if (wp == CatalogTimer) FinishCatalog();
+        else if (wp == CatalogTimer) {
+            FinishCatalog();
+            RefreshCollection();
+        }
         else if (wp == SearchTimer) {
             try {
                 PollSearch();

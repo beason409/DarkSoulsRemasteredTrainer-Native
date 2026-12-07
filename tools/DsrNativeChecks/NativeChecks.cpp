@@ -1,4 +1,5 @@
 #include "NativeFixture.hpp"
+#include "CollectionProgress.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -310,13 +311,20 @@ void VerifyInventory(const SessionFixture& fixture) {
     GameItem arrows{.category = ItemCategory::Weapon, .id = 2000000, .name = L"木箭", .maxQuantity = 999,
         .englishName = L"Wooden Arrow"};
     auto owner = *fixture.session->ReadState().player;
+    const auto snapshot = fixture.session->ReadInventory(owner);
+    Expect(snapshot && snapshot->size() == 3 && (*snapshot)[1].quantity == 15,
+        "Inventory snapshot includes both active banks and ignores unused slots");
     Expect(fixture.CountInventoryItem(arrows, owner) == 17, "Both active ammunition banks and correct category");
     Put(carry + 2 * size, 8, -1);
     ExpectRejection([&] { fixture.CountInventoryItem(arrows, owner); }, "Malformed inventory count rejected");
     Put(carry + 2 * size, 8, 15);
     Put(fixture.data, Build::PlayerData, fixture.anotherWallet);
+    Expect(!fixture.session->ReadInventory(owner), "A changed character cannot supply the previous inventory snapshot");
     ExpectRejection([&] { fixture.CountInventoryItem(arrows, owner); }, "Stale inventory owner rejected");
     Put(fixture.data, Build::PlayerData, fixture.wallet);
+    Put(inventory, 0x20, 6);
+    Expect(!fixture.session->ReadInventory(owner), "Invalid inventory ranges produce an unavailable snapshot");
+    Put(inventory, 0x20, 2);
 
     constexpr int largeRequest = std::numeric_limits<int>::max();
     Expect(fixture.ClampGrantQuantity(arrows, 10, 17) == 10
@@ -352,6 +360,42 @@ void VerifyInventory(const SessionFixture& fixture) {
     Put(fixture.options, Build::LaunchSetting, std::uint8_t{0});
 }
 
+void VerifyCollectionProgress(std::span<const GameItem> catalog) {
+    using enum ItemCategory;
+    using enum CollectionGroup;
+    std::vector inventory{
+        InventoryItem{Weapon, 307103, 1}, InventoryItem{Weapon, 1054005, 1}, InventoryItem{Weapon, 1051000, 1},
+        InventoryItem{Weapon, 9000015, 1}, InventoryItem{Weapon, 9002410, 1}, InventoryItem{Weapon, 9001300, 1},
+        InventoryItem{Weapon, 9012000, 1}, InventoryItem{Goods, 3000, 2}, InventoryItem{Goods, 3000, 1},
+        InventoryItem{Goods, 4000, 1}, InventoryItem{Goods, 5910, 1}, InventoryItem{Goods, 5000, 0},
+        InventoryItem{Armor, 5000, 1}, InventoryItem{Goods, 3710, 1}, InventoryItem{Goods, 5200, 1},
+    };
+    const auto progress = CalculateCollectionProgress(catalog, inventory);
+    Expect(progress && progress->size() == 113 && CollectionTargetCount(RareWeapons) == 47
+        && CollectionTargetCount(Sorceries) == 24 && CollectionTargetCount(Pyromancies) == 19
+        && CollectionTargetCount(Miracles) == 23, "The installed items resolve all four achievement lists");
+
+    const auto owned = [&](CollectionGroup group) {
+        return std::ranges::count_if(*progress, [group](const CollectionItemStatus& item) {
+            return item.owned && InCollection(item.group, group);
+        });
+    };
+    const auto normal = std::ranges::find(*progress, 307000, &CollectionItemStatus::id);
+    const auto cursed = std::ranges::find(*progress, 311000, &CollectionItemStatus::id);
+    Expect(normal != progress->end() && cursed != progress->end() && normal->owned && !cursed->owned
+        && normal->name != cursed->name, "Artorias variants remain distinct across upgrade and crafting paths");
+    Expect(owned(RareWeapons) == 4 && owned(Sorceries) == 1 && owned(Pyromancies) == 1
+        && owned(Miracles) == 1 && owned(AllSpells) == 3 && CollectionTargetCount(AllSpells) == 66,
+        "Upgraded and ascended shields, repeated copies, DLC, zero quantities, and mismatched categories count correctly");
+
+    inventory.push_back({Weapon, 312705, 1});
+    const auto withCursed = CalculateCollectionProgress(catalog, inventory);
+    Expect(withCursed && std::ranges::any_of(*withCursed, [](const CollectionItemStatus& item) {
+        return item.id == 311000 && item.owned;
+    }), "An upgraded cursed sword crafted from another recipe counts toward its own entry");
+    Expect(!CalculateCollectionProgress({}, inventory), "An unresolved catalog cannot report missing collectibles");
+}
+
 void VerifyInstalledBuild() {
     auto path = FindInstalledExe();
     if (path.empty()) return;
@@ -365,7 +409,9 @@ void VerifyInstalledBuild() {
     Expect(std::ranges::any_of(items, [](const GameItem& item) {
         return item.name == L"木箭" && item.englishName == L"Wooden Arrow" && item.maxQuantity == 999;
     }), "Wooden Arrow names and quantity cap");
+    VerifyCollectionProgress(items);
     std::cout << "PASS installed Steam executable SHA-256, anchors, and 11,492 catalog entries\n";
+    std::cout << "PASS 113 collection items, crafted and upgraded weapons, spell totals, and missing-item matching\n";
 }
 }
 

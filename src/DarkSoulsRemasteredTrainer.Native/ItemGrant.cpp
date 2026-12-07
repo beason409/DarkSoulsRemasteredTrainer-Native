@@ -47,21 +47,17 @@ std::optional<InventoryLayout> ReadLayout(const ProcessMemory& memory, Address a
     return layout;
 }
 
-bool CountEntries(const ProcessMemory& memory, Address bank, int first, int end, const GameItem& item, int& total) {
+bool ReadEntries(const ProcessMemory& memory, Address bank, int first, int end, std::vector<InventoryItem>& items) {
     if (end <= first) return true;
     if (bank < 0x10000 || bank >= 0x8000'0000'0000) return false;
     // The carry bank pointer is already biased for global inventory indexes.
     std::vector<std::uint8_t> records(static_cast<std::size_t>(end - first) * entrySize);
     if (!memory.TryRead(bank + static_cast<Address>(first) * entrySize, records)) return false;
-    bool countStacks = item.category == ItemCategory::Goods || item.maxQuantity > 1;
     for (std::size_t offset = 0; offset < records.size(); offset += entrySize) {
         auto record = records.data() + offset;
-        if (record[0x10] != 1 || Field<int>(record, 0) != static_cast<int>(item.category)
-            || Field<int>(record, 4) != item.id)
+        if (record[0x10] != 1)
             continue;
-        int quantity = countStacks ? Field<int>(record, 8) : 1;
-        if (quantity <= 0 || quantity > SHRT_MAX) return false;
-        total += quantity;
+        items.push_back({static_cast<ItemCategory>(Field<int>(record, 0)), Field<int>(record, 4), Field<int>(record, 8)});
     }
     return true;
 }
@@ -87,7 +83,12 @@ std::vector<std::uint8_t> BuildGrant(Address image, const PlayerState& player, c
         op({0x48, 0x85, 0xC0});
         reject(0x84);
     };
-    
+    const auto requireZeroByte = [&](int offset) {
+        op({0x80, 0xB8}); // cmp byte [rax+offset], 0
+        immediate(offset);
+        op({0});
+        reject(0x85);
+    };
 
     op({0x49, 0xBB}); // mov r11, image base
     immediate(image);
@@ -110,7 +111,11 @@ std::vector<std::uint8_t> BuildGrant(Address image, const PlayerState& player, c
     reject(0x85);
     op({0x48, 0x8B, 0x40, 0x58, 0x48, 0x85, 0xC0});
     reject(0x84);
-    
+    requireZeroByte(Build::LaunchSetting);
+    loadGlobal(Build::NetworkManager);
+    requireZeroByte(Build::NetworkEnabled);
+    loadGlobal(Build::LoginManager);
+    requireZeroByte(Build::LoggedIn);
 
     // Windows x64 shadow space and the pickup routine's four stack flags.
     op({0x48, 0x83, 0xEC, 0x48, 0xC6, 0x44, 0x24, 0x20, 1, 0xC6, 0x44, 0x24, 0x28, 1,
@@ -174,20 +179,40 @@ struct ClearGrantFlag {
 };
 }
 
+std::optional<std::vector<InventoryItem>> GameSession::ReadInventory(const PlayerState& expected) const {
+    const auto manager = memory_.ReadPointer(image_ + Build::DataManager);
+    const auto sameOwner = [&] {
+        const auto player = ReadPlayer(manager);
+        return player && SamePlayer(*player, expected);
+    };
+    if (!IsRunning() || !manager || !sameOwner()) return std::nullopt;
+
+    const auto inventory = expected.playerData + inventoryOffset;
+    const auto layout = ReadLayout(memory_, inventory);
+    if (!layout) return std::nullopt;
+
+    std::vector<InventoryItem> items;
+    items.reserve(static_cast<std::size_t>(std::max(layout->split, layout->lastIndex + 1)));
+    if (!ReadEntries(memory_, layout->keyBank, 0, layout->split, items)
+        || !ReadEntries(memory_, layout->carryBank, layout->split, layout->lastIndex + 1, items)
+        || ReadLayout(memory_, inventory) != layout || !sameOwner() || !IsRunning())
+        return std::nullopt;
+    return items;
+}
+
 int GameSession::CountInventoryItem(const GameItem& item, const PlayerState& player) const {
     const char* failed = "暂时无法核对当前角色的背包。";
-    auto manager = memory_.ReadPointer(image_ + Build::DataManager);
-    if (!manager || !player.playerData || memory_.ReadPointer(manager + Build::PlayerData) != player.playerData)
-        throw std::runtime_error(failed);
-    auto inventory = player.playerData + inventoryOffset;
-    auto layout = ReadLayout(memory_, inventory);
-    if (!layout) throw std::runtime_error(failed);
+    const auto inventory = ReadInventory(player);
+    if (!inventory) throw std::runtime_error(failed);
+
+    const bool countStacks = item.category == ItemCategory::Goods || item.maxQuantity > 1;
     int total = 0;
-    if (!CountEntries(memory_, layout->keyBank, 0, layout->split, item, total)
-        || !CountEntries(memory_, layout->carryBank, layout->split, layout->lastIndex + 1, item, total)
-        || ReadLayout(memory_, inventory) != layout || memory_.ReadPointer(image_ + Build::DataManager) != manager
-        || memory_.ReadPointer(manager + Build::PlayerData) != player.playerData)
-        throw std::runtime_error(failed);
+    for (const auto& entry : *inventory) {
+        if (entry.category != item.category || entry.id != item.id) continue;
+        const int quantity = countStacks ? entry.quantity : 1;
+        if (quantity <= 0 || quantity > SHRT_MAX) throw std::runtime_error(failed);
+        total += quantity;
+    }
     return total;
 }
 

@@ -76,6 +76,10 @@ struct SessionState {
 };
 
 enum class ItemCategory : int { Weapon = 0, Armor = 0x10000000, Accessory = 0x20000000, Goods = 0x40000000 };
+struct InventoryItem {
+    ItemCategory category{};
+    int id{}, quantity{};
+};
 struct GameItem {
     ItemCategory category{};
     int id{};
@@ -182,6 +186,7 @@ public:
     DWORD ProcessId() const { return memory_.ProcessId(); }
     const std::filesystem::path& ExecutablePath() const { return executablePath_; }
     SessionState ReadState() const;
+    std::optional<std::vector<InventoryItem>> ReadInventory(const PlayerState& expected) const;
     static bool SupportsFeature(TrainerFeature feature);
     bool HasActiveFeatures() const;
     bool HasSuspendedFeatures() const;

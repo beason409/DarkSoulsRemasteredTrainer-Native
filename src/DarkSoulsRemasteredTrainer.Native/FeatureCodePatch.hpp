@@ -40,8 +40,13 @@ inline bool SameThreadIds(DWORD process, const std::vector<DWORD>& ids) {
     return GetLastError() == ERROR_NO_MORE_FILES && found == ids.size();
 }
 
-inline bool OfflineFlagsMatch(const ProcessMemory&, Address) {
-    return true;
+inline bool OfflineFlagsMatch(const ProcessMemory& memory, Address image) {
+    const Address data = memory.ReadPointer(image + Build::DataManager);
+    const Address options = memory.ReadPointer(data + Build::NetworkOptions);
+    const Address network = memory.ReadPointer(image + Build::NetworkManager);
+    const Address login = memory.ReadPointer(image + Build::LoginManager);
+    return memory.ReadByte(options + Build::LaunchSetting) == 0
+        && memory.ReadByte(network + Build::NetworkEnabled) == 0 && memory.ReadByte(login + Build::LoggedIn) == 0;
 }
 
 struct PausedThread {
