@@ -1,0 +1,7 @@
+@{
+    # https://ziglang.org/download/index.json  (0.15.2, x86_64-windows)
+    Version = '0.15.2'
+    Package = 'zig-x86_64-windows-0.15.2'
+    Url = 'https://ziglang.org/download/0.15.2/zig-x86_64-windows-0.15.2.zip'
+    SHA256 = '3a0ed1e8799a2f8ce2a6e6290a9ff22e6906f8227865911fb7ddedc3cc14cb0c'
+}

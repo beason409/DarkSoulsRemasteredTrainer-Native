@@ -4,6 +4,7 @@ param(
     [string]$ZigPath = $env:DSR_ZIG_PATH,
     [switch]$RunChecks,
     [switch]$SessionWatchOnly,
+    [switch]$DebugBuild,
     [switch]$DebugRun
 )
 
@@ -11,26 +12,17 @@ $ErrorActionPreference = 'Stop'
 if (!$IsWindows -or ![Environment]::Is64BitProcess) {
     throw 'Build-Native requires 64-bit PowerShell on Windows.'
 }
-if ($DebugRun -and $SessionWatchOnly) {
-    throw 'Choose either -DebugRun or -SessionWatchOnly.'
+$debug = $DebugBuild -or $DebugRun
+if ($debug -and $SessionWatchOnly) {
+    throw 'Use -SessionWatchOnly separately from -DebugBuild or -DebugRun.'
 }
 
 $root = Split-Path $PSScriptRoot -Parent
 $source = Join-Path $root 'src/DarkSoulsRemasteredTrainer.Native'
 $output = Join-Path $root 'artifacts/native'
-$objects = Join-Path $output $(if ($DebugRun) { 'debug/obj' } else { 'obj' })
-$release = Join-Path $output $(if ($DebugRun) { 'debug/win-x64' } else { 'win-x64' })
-$zigVersion = '0.15.2'
-
-if (!$ZigPath) {
-    $zigCommand = Get-Command zig.exe -CommandType Application -ErrorAction SilentlyContinue
-    if (!$zigCommand) { throw "Supply -ZigPath for Zig $zigVersion or put zig.exe on PATH." }
-    $ZigPath = $zigCommand.Source
-}
-$ZigPath = (Resolve-Path -LiteralPath $ZigPath).Path
-if ((& $ZigPath version) -cne $zigVersion -or $LASTEXITCODE -ne 0) {
-    throw "Expected Zig $zigVersion."
-}
+$objects = Join-Path $output $(if ($debug) { 'debug/obj' } else { 'obj' })
+$release = Join-Path $output $(if ($debug) { 'debug/win-x64' } else { 'win-x64' })
+$ZigPath = & (Join-Path $root 'dev-tools/Resolve-Zig.ps1') -ZigPath $ZigPath
 
 function Invoke-Zig([string[]]$Arguments, [string]$Step) {
     & $ZigPath @Arguments
@@ -53,7 +45,11 @@ function Get-NativeImports([string]$Path, [switch]$ReadOnlyConsole) {
                 throw "The native executable is missing the $flag flag."
             }
         }
-        if (!$DebugRun -and $reader.ReadDebugDirectory().Where({ $_.Type -in 'CodeView', 'EmbeddedPortablePdb' }).Count) {
+        $debugRecords = $reader.ReadDebugDirectory().Where({ $_.Type -in 'CodeView', 'EmbeddedPortablePdb' })
+        if ($debug -and !$debugRecords.Count) {
+            throw 'The debug executable is missing its debug record.'
+        }
+        if (!$debug -and $debugRecords.Count) {
             throw 'The distribution executable contains debug records.'
         }
         if ($headers.PEHeader.DelayImportTableDirectory.RelativeVirtualAddress) {
@@ -113,11 +109,12 @@ try {
     $env:ZIG_LOCAL_CACHE_DIR = Join-Path $output 'zig-cache'
     $target = @('-target', 'x86_64-windows-gnu')
     # Zig 0.15.2's Windows LTO builds can terminate during C++ exception handling.
-    $buildFlags = if ($DebugRun) { @('-O0', '-g') } else { @('-Oz', '-g0', '-DNDEBUG') }
+    $buildFlags = if ($debug) { @('-O0', '-g', '-gcodeview') } else { @('-Oz', '-g0', '-DNDEBUG') }
     $compileFlags = $target + $buildFlags + @('-Wall', '-Wextra', '-DUNICODE', '-D_UNICODE',
         '-DWIN32_LEAN_AND_MEAN', '-DNOMINMAX', '-D_WIN32_WINNT=0x0a00', '-ffunction-sections', '-fdata-sections',
-        "-ffile-prefix-map=$root=.", "-fmacro-prefix-map=$root=.", '-I', $source)
-    $linkMode = if ($DebugRun) { @('-g') } else { @('-Oz', '-g0', '-s') }
+        '-I', $source)
+    if (!$debug) { $compileFlags += @("-ffile-prefix-map=$root=.", "-fmacro-prefix-map=$root=.") }
+    $linkMode = if ($debug) { @('-g', '-gcodeview') } else { @('-Oz', '-g0', '-s') }
     $linkFlags = $target + $linkMode + @('-static', '-Wl,--dynamicbase,--nxcompat,--high-entropy-va,--gc-sections')
     if ($SessionWatchOnly) {
         $watchFolder = Join-Path $output 'session-watch'
@@ -163,6 +160,9 @@ try {
         $common + $libraries + @('-lshell32', '-o', $exe)) 'trainer link'
 
     $imports = @(Get-NativeImports $exe)
+    if ($debug -and !(Test-Path -LiteralPath ([IO.Path]::ChangeExtension($exe, '.pdb')) -PathType Leaf)) {
+        throw 'The debug build did not generate a PDB.'
+    }
     $zigRoot = Split-Path $ZigPath -Parent
     $licenseSources = [ordered]@{
         'puff (zlib)' = Join-Path $source 'vendor/puff.h'
@@ -187,7 +187,7 @@ try {
             Invoke-Zig (@('c++', '-std=c++20') + $compileFlags + @('-c', $file.FullName, '-o', $obj)) $file.Name
             $testObjects += $obj
         }
-        $checksFolder = if ($DebugRun) { Join-Path $output 'debug' } else { $output }
+        $checksFolder = if ($debug) { Join-Path $output 'debug' } else { $output }
         $checks = Join-Path $checksFolder 'DsrNativeChecks.exe'
         Invoke-Zig (@('c++') + $linkFlags + $testObjects + $common + $libraries + @('-o', $checks)) 'check link'
         & $checks

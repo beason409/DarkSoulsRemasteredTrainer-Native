@@ -69,12 +69,20 @@ Offline single-player trainer for Steam Dark Souls Remastered (Build `10943698`)
 
 The Collections tab checks the current character's carried inventory against the base-game achievement lists. Choose Rare Weapons, All Spells, Sorceries, Pyromancies, or Miracles to see the progress and missing items.
 
-## 构建 / Build
+## 开发工具与构建 / Development tools & build
 
-需要 Windows x64、PowerShell 7.4 或更新版本，以及 Zig 0.15.2。将 `zig.exe` 加入 PATH 后，在项目根目录运行下面的命令。
+本项目使用 **C++20、x64 汇编和 Win32**。在 Windows x64 上，需要 **64 位 PowerShell 7.4 或更新版本**以及 **Zig 0.15.2**。VS Code 配合 Microsoft C/C++ 扩展可按 F5 调试，Inkscape 用于导出图标，Git 用于版本管理。
+
+[开发工具目录](dev-tools/) · [安装、调试和测试指南 / Developer guide](dev-tools/README.md)
+
+在项目根目录打开 PowerShell 7，运行下面的命令。已配置 Zig 0.15.2 时可跳过安装。安装脚本校验官方压缩包的 SHA-256，并将编译器放入项目的 `artifacts/toolchain/`。
 
 ```powershell
-.\tools\Build-Native.ps1 -RunChecks
+./dev-tools/Install-Zig.ps1
+./dev-tools/Test-Environment.ps1
+./tools/Build-Native.ps1 -DebugBuild -RunChecks
 ```
 
-EXE 位于 `artifacts/native/win-x64/`。
+调试版 EXE 和 PDB 位于 `artifacts/native/debug/win-x64/`。需要编译后打开窗口时用 `-DebugRun`。优化构建用 `./tools/Build-Native.ps1 -RunChecks`，EXE 和第三方许可文件位于 `artifacts/native/win-x64/`。
+
+Run the commands above in 64-bit PowerShell 7.4 or newer on Windows x64. They install the pinned Zig compiler, check prerequisites, and build and test a debug executable. Open the repository in VS Code with the Microsoft C/C++ extension for F5 debugging. See the [developer guide](dev-tools/README.md) for offline installation, output paths, and diagnostic tools.

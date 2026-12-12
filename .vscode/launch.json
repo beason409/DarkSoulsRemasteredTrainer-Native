@@ -1,0 +1,14 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "黑魂重制版修改器：源码调试",
+            "type": "cppvsdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/artifacts/native/debug/win-x64/DarkSoulsRemasteredTrainer.exe",
+            "cwd": "${workspaceFolder}",
+            "preLaunchTask": "DSR: Compile for debugging",
+            "stopAtEntry": false
+        }
+    ]
+}
